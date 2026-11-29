@@ -289,7 +289,7 @@ class UIManager {
             <div class="choose-task-meta">
               ${t.subject ? `<span class="meta-tag">📚 ${this.escapeHtml(t.subject)}</span>` : ''}
               ${t.due ? `<span class="meta-tag">📅 Due ${this.escapeHtml(t.due)}</span>` : ''}
-              ${t.note ? `<span class="meta-desc">${this.escapeHtml(t.note)}</span>` : ''}
+              ${t.note ? `<span class="meta-desc" title="${this.escapeHtml(t.note)}">📝 ${this.escapeHtml(t.note)}</span>` : ''}
             </div>
           </div>
           <div class="choose-task-btn-wrap">
