@@ -1771,6 +1771,11 @@ textarea {
   font-weight: 700
 }
 
+.auth-form label[hidden],
+.auth-error[hidden] {
+  display: none
+}
+
 .auth-form input {
   width: 100%;
   border: 1px solid var(--sf-border);

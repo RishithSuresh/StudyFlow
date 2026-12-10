@@ -99,13 +99,14 @@ form.addEventListener('submit', async event => {
   submit.disabled = true;
   status.textContent = mode === 'signup' ? 'Creating your private workspace…' : 'Signing you in…';
   try {
+    const email = document.querySelector('#auth-email').value.trim();
+    const password = document.querySelector('#auth-password').value;
+    const body = mode === 'signup'
+      ? { name: nameInput.value.trim(), email, password }
+      : { email, password };
     await request(mode === 'signup' ? '/auth/sign-up/email' : '/auth/sign-in/email', {
       method: 'POST',
-      body: JSON.stringify({
-        name: nameInput.value.trim(),
-        email: document.querySelector('#auth-email').value.trim(),
-        password: document.querySelector('#auth-password').value
-      })
+      body: JSON.stringify(body)
     });
     const session = await request('/auth/get-session');
     announceAuthentication(session.user);
