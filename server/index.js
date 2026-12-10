@@ -2,7 +2,7 @@ import './env.js';
 import express from 'express';
 import cors from 'cors';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
-import { auth } from './auth.js';
+import { auth, isPasswordResetDeliveryConfigured } from './auth.js';
 import { pool, query } from './db.js';
 
 const app = express();
@@ -24,6 +24,15 @@ app.use(cors({
   },
   credentials: true
 }));
+app.post('/api/auth/request-password-reset', (req, res, next) => {
+  if (!isPasswordResetDeliveryConfigured()) {
+    return res.status(503).json({
+      error: 'EMAIL_NOT_CONFIGURED',
+      message: 'Password reset emails are not configured on this server yet. Add SMTP_USER + SMTP_PASS (or RESEND_API_KEY) in environment variables and redeploy.'
+    });
+  }
+  return next();
+});
 app.all('/api/auth/*splat', toNodeHandler(auth));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
