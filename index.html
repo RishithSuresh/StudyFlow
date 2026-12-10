@@ -19,20 +19,28 @@
     <div class="auth-card">
       <div class="auth-brand"><span class="brand-mark">s.</span><span>studyflow<small>YOUR PRIVATE STUDY
             SPACE</small></span></div>
-      <div class="auth-eyebrow">WELCOME TO STUDYFLOW</div>
+      <div class="auth-eyebrow" id="auth-eyebrow">WELCOME TO STUDYFLOW</div>
       <h1 id="auth-title">Make space for your progress.</h1>
-      <p class="auth-intro">Create a private workspace for your subjects, tasks and focus sessions.</p>
-      <div class="auth-tabs" role="tablist">
+      <p class="auth-intro" id="auth-intro">Create a private workspace for your subjects, tasks and focus sessions.</p>
+      <div class="auth-tabs" id="auth-tabs" role="tablist">
         <button type="button" class="auth-tab active" data-auth-mode="signin" role="tab">Sign in</button>
         <button type="button" class="auth-tab" data-auth-mode="signup" role="tab">Create account</button>
       </div>
       <form id="auth-form" class="auth-form">
         <label id="auth-name-field" hidden>Name<input id="auth-name" name="name" autocomplete="name"></label>
-        <label>Email<input id="auth-email" name="email" type="email" autocomplete="email" required></label>
-        <label>Password<input id="auth-password" name="password" type="password" minlength="8"
-            autocomplete="current-password" required></label>
+        <label id="auth-email-field">Email<input id="auth-email" name="email" type="email" autocomplete="email"
+            required></label>
+        <label id="auth-password-field"><span id="auth-password-label">Password</span><input id="auth-password"
+            name="password" type="password" minlength="8" autocomplete="current-password" required></label>
+        <label id="auth-confirm-password-field" hidden>Confirm new password<input id="auth-confirm-password"
+            name="confirmPassword" type="password" minlength="8" autocomplete="new-password"></label>
+        <div id="auth-forgot-row" class="auth-forgot-row">
+          <button type="button" id="auth-forgot-btn" class="auth-link-btn">Forgot password?</button>
+        </div>
         <p id="auth-error" class="auth-error" role="alert" hidden></p>
+        <p id="auth-notice" class="auth-notice" role="status" hidden></p>
         <button class="primary-btn auth-submit" type="submit">Sign in</button>
+        <button type="button" id="auth-back-signin" class="auth-link-btn auth-back-btn" hidden>← Back to sign in</button>
       </form>
       <p class="auth-status" id="auth-status">Your data is private to your account.</p>
     </div>
