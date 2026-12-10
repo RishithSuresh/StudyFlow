@@ -16,21 +16,17 @@ function syncCompletedSessionToStudyFlow(durationSeconds) {
     // 1. If StudyFlow core helper exists, record focus directly to in-memory db & trigger save/sync
     if (typeof window.recordStudyFlowFocus === 'function') {
       window.recordStudyFlowFocus(mins, today);
-    } else {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k === 'studyflow-v1' || k?.startsWith('studyflow-v1:')) {
-          try {
-            const raw = localStorage.getItem(k);
-            const sfDb = raw ? JSON.parse(raw) : { focus: { minutes: {}, sessions: 0 }, tasks: [] };
-            sfDb.focus = sfDb.focus || { minutes: {}, sessions: 0 };
-            sfDb.focus.minutes = sfDb.focus.minutes || {};
-            sfDb.focus.minutes[today] = (sfDb.focus.minutes[today] || 0) + mins;
-            sfDb.focus.sessions = (sfDb.focus.sessions || 0) + 1;
-            localStorage.setItem(k, JSON.stringify(sfDb));
-          } catch {}
-        }
-      }
+    } else if (state.userId) {
+      const k = `studyflow-v1:${state.userId}`;
+      try {
+        const raw = localStorage.getItem(k);
+        const sfDb = raw ? JSON.parse(raw) : { focus: { minutes: {}, sessions: 0 }, tasks: [] };
+        sfDb.focus = sfDb.focus || { minutes: {}, sessions: 0 };
+        sfDb.focus.minutes = sfDb.focus.minutes || {};
+        sfDb.focus.minutes[today] = (sfDb.focus.minutes[today] || 0) + mins;
+        sfDb.focus.sessions = (sfDb.focus.sessions || 0) + 1;
+        localStorage.setItem(k, JSON.stringify(sfDb));
+      } catch {}
     }
 
     const focusTodayEl = document.getElementById('focus-today');
@@ -56,6 +52,7 @@ async function postSessionToServer(mode, durationSeconds, taskId) {
     const res = await fetch(`${apiBase}/study-sessions`, {
       method: 'POST',
       credentials: 'include',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         mode,
@@ -78,6 +75,14 @@ async function postSessionToServer(mode, durationSeconds, taskId) {
 class TimerEngine {
   constructor() {
     this.intervalId = null;
+    this.init();
+  }
+
+  reinitializeForUser() {
+    if (this.intervalId) {
+      clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
     this.init();
   }
 

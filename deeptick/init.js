@@ -8,11 +8,53 @@ import { notifier } from './notifications.js';
 import { setupKeyboardShortcuts } from './shortcuts.js';
 
 function boot() {
+  const currentUid = typeof window.getStudyFlowUserId === 'function' ? window.getStudyFlowUserId() : null;
+  if (currentUid) {
+    state.setUser(currentUid);
+    timer.reinitializeForUser();
+  }
+
   // Sync tasks from StudyFlow workspace first
   taskManager.syncFromStudyFlow();
 
   // Initialize UI components and bind event listeners
   ui.init();
+
+  // Sync focus minutes with StudyFlow's overview stat
+  const syncFocusStats = () => {
+    const daily = state.getDailyStats();
+    const el = document.getElementById('focus-today');
+    if (el) el.textContent = daily.focusMinutes;
+  };
+  state.on('sessions:updated', syncFocusStats);
+  syncFocusStats();
+
+  // Re-scope DeepTick state strictly per user on authentication, sign-out, or data updates
+  window.addEventListener('studyflow:authenticated', (e) => {
+    const uid = e.detail?.user?.id || null;
+    state.setUser(uid);
+    timer.reinitializeForUser();
+    taskManager.syncFromStudyFlow();
+    ui.renderAll();
+    syncFocusStats();
+  });
+
+  window.addEventListener('studyflow:signed-out', () => {
+    state.setUser(null);
+    timer.reinitializeForUser();
+    ui.renderAll();
+    syncFocusStats();
+  });
+
+  window.addEventListener('studyflow:data-updated', (e) => {
+    const uid = e.detail?.userId || window.getStudyFlowUserId?.() || null;
+    if (uid && state.userId !== uid) {
+      state.setUser(uid);
+      timer.reinitializeForUser();
+    }
+    taskManager.syncFromStudyFlow();
+    ui.renderAll();
+  });
 
   // Setup Keyboard Shortcuts
   setupKeyboardShortcuts({
@@ -79,15 +121,6 @@ function boot() {
       }, 50);
     }
   });
-
-  // Sync focus minutes with StudyFlow's overview stat
-  const syncFocusStats = () => {
-    const daily = state.getDailyStats();
-    const el = document.getElementById('focus-today');
-    if (el) el.textContent = daily.focusMinutes;
-  };
-  state.on('sessions:updated', syncFocusStats);
-  syncFocusStats();
 
   console.log('🍅 DeepTick Pomodoro integrated into StudyFlow.');
 }

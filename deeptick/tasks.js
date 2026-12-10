@@ -37,18 +37,23 @@ class TaskManager {
     state.updateTimerState({ activeTaskId: id });
   }
 
+  getActiveStorageKey() {
+    if (typeof window !== 'undefined' && typeof window.getStudyFlowStorageKey === 'function') {
+      return window.getStudyFlowStorageKey();
+    }
+    if (state.userId) return `studyflow-v1:${state.userId}`;
+    return null;
+  }
+
   getStudyFlowTasksFromStorage() {
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k === 'studyflow-v1' || k?.startsWith('studyflow-v1:')) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.tasks)) {
-              return parsed.tasks;
-            }
-          }
+      const k = this.getActiveStorageKey();
+      if (!k) return [];
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.tasks)) {
+          return parsed.tasks;
         }
       }
     } catch {}
@@ -198,18 +203,15 @@ class TaskManager {
 
   createTaskInStudyFlow(task) {
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k === 'studyflow-v1' || k?.startsWith('studyflow-v1:')) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.tasks)) {
-              parsed.tasks.push(task);
-              localStorage.setItem(k, JSON.stringify(parsed));
-              window.dispatchEvent(new CustomEvent('studyflow:tasks-updated'));
-            }
-          }
+      const k = this.getActiveStorageKey();
+      if (!k) return;
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.tasks)) {
+          parsed.tasks.push(task);
+          localStorage.setItem(k, JSON.stringify(parsed));
+          window.dispatchEvent(new CustomEvent('studyflow:tasks-updated'));
         }
       }
     } catch {}
@@ -246,20 +248,17 @@ class TaskManager {
 
   updateTaskInStudyFlow(id, updates) {
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k === 'studyflow-v1' || k?.startsWith('studyflow-v1:')) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.tasks)) {
-              const target = parsed.tasks.find(x => x.id === id);
-              if (target) {
-                if (updates.title) target.title = updates.title;
-                if (updates.description !== undefined) target.note = updates.description;
-                localStorage.setItem(k, JSON.stringify(parsed));
-              }
-            }
+      const k = this.getActiveStorageKey();
+      if (!k) return;
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.tasks)) {
+          const target = parsed.tasks.find(x => x.id === id);
+          if (target) {
+            if (updates.title) target.title = updates.title;
+            if (updates.description !== undefined) target.note = updates.description;
+            localStorage.setItem(k, JSON.stringify(parsed));
           }
         }
       }
@@ -292,20 +291,17 @@ class TaskManager {
 
   syncTaskCompletionToStudyFlow(id, isDone) {
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k === 'studyflow-v1' || k?.startsWith('studyflow-v1:')) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.tasks)) {
-              const target = parsed.tasks.find(t => t.id === id);
-              if (target) {
-                target.done = isDone;
-                localStorage.setItem(k, JSON.stringify(parsed));
-                window.dispatchEvent(new CustomEvent('studyflow:tasks-updated'));
-              }
-            }
+      const k = this.getActiveStorageKey();
+      if (!k) return;
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.tasks)) {
+          const target = parsed.tasks.find(t => t.id === id);
+          if (target) {
+            target.done = isDone;
+            localStorage.setItem(k, JSON.stringify(parsed));
+            window.dispatchEvent(new CustomEvent('studyflow:tasks-updated'));
           }
         }
       }
@@ -340,18 +336,15 @@ class TaskManager {
 
   deleteTaskInStudyFlow(id) {
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k === 'studyflow-v1' || k?.startsWith('studyflow-v1:')) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.tasks)) {
-              parsed.tasks = parsed.tasks.filter(t => t.id !== id);
-              localStorage.setItem(k, JSON.stringify(parsed));
-              window.dispatchEvent(new CustomEvent('studyflow:tasks-updated'));
-            }
-          }
+      const k = this.getActiveStorageKey();
+      if (!k) return;
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.tasks)) {
+          parsed.tasks = parsed.tasks.filter(t => t.id !== id);
+          localStorage.setItem(k, JSON.stringify(parsed));
+          window.dispatchEvent(new CustomEvent('studyflow:tasks-updated'));
         }
       }
     } catch {}

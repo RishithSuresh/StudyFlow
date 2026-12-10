@@ -49,12 +49,21 @@ function dataURLToArrayBuffer(dataUrl) {
   return bytes.buffer;
 }
 
+function getPaperCacheKey(testId) {
+  const uid = (typeof window !== 'undefined' && typeof window.getStudyFlowUserId === 'function')
+    ? window.getStudyFlowUserId()
+    : null;
+  if (!uid) return null;
+  return `${uid}:${String(testId)}`;
+}
+
 /**
  * Save a test paper file (Blob or File) into IndexedDB and Neon DB
  */
 export async function savePaperFile(id, file) {
   if (!id || !file) throw new Error('A paper id and file are required.');
   const testId = String(id);
+  const cacheKey = getPaperCacheKey(testId);
   const db = await getDB();
   const isPdf = (file.type && file.type.toLowerCase().includes('pdf')) ||
                 (file.name && file.name.toLowerCase().endsWith('.pdf'));
@@ -72,7 +81,8 @@ export async function savePaperFile(id, file) {
   const dataUrl = await readFileAsDataURL(file instanceof Blob ? file : new Blob([arrayBuffer], { type: mimeType }));
   const storedBlob = new Blob([arrayBuffer], { type: mimeType });
   const record = {
-    id: testId,
+    id: cacheKey || testId,
+    testId,
     name: file.name || (isPdf ? 'question-paper.pdf' : 'test-paper.jpg'),
     type: mimeType,
     size: file.size || arrayBuffer.byteLength,
@@ -82,23 +92,26 @@ export async function savePaperFile(id, file) {
     savedAt: Date.now()
   };
 
-  // 1. Save locally to IndexedDB
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.oncomplete = () => resolve(record);
-    tx.onerror = () => {
-      console.error('IndexedDB paper save transaction error:', tx.error);
-      reject(tx.error || new Error('Could not save paper file locally.'));
-    };
-    tx.onabort = () => reject(tx.error || new Error('Paper file save was aborted.'));
-    tx.objectStore(STORE_NAME).put(record);
-  });
+  // 1. Save locally to user-scoped IndexedDB key
+  if (cacheKey) {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve(record);
+      tx.onerror = () => {
+        console.error('IndexedDB paper save transaction error:', tx.error);
+        reject(tx.error || new Error('Could not save paper file locally.'));
+      };
+      tx.onabort = () => reject(tx.error || new Error('Paper file save was aborted.'));
+      tx.objectStore(STORE_NAME).put(record);
+    });
+  }
 
   // 2. Upload to Neon DB database through backend API
   try {
     const response = await fetch(`${API_BASE}/papers/upload`, {
       method: 'POST',
       credentials: 'include',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         testId,
@@ -119,20 +132,21 @@ export async function savePaperFile(id, file) {
 }
 
 /**
- * Retrieve a test paper file from IndexedDB (or fallback to Neon DB backend)
+ * Retrieve a test paper file from user-scoped IndexedDB (or fallback to Neon DB backend)
  */
 export async function getPaperFile(id) {
   if (!id) return null;
   const testId = String(id);
+  const cacheKey = getPaperCacheKey(testId);
   try {
     const db = await getDB();
-    const localRecord = await new Promise((resolve) => {
+    const localRecord = cacheKey ? await new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(testId);
+      const req = store.get(cacheKey);
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
-    });
+    }) : null;
 
     if (localRecord && (localRecord.buffer || localRecord.dataUrl || localRecord.blob)) {
       const isPdf = (localRecord.type && localRecord.type.toLowerCase().includes('pdf')) || 
@@ -157,7 +171,8 @@ export async function getPaperFile(id) {
     // Fallback: Fetch directly from Neon DB via backend
     try {
       const res = await fetch(`${API_BASE}/papers/${encodeURIComponent(testId)}`, {
-        credentials: 'include'
+        credentials: 'include',
+        cache: 'no-store'
       });
       if (res.ok) {
         const payload = await res.json();
@@ -168,7 +183,8 @@ export async function getPaperFile(id) {
           const buffer = dataURLToArrayBuffer(payload.fileData);
           const blob = new Blob([buffer], { type: mimeType });
           const remoteRecord = {
-            id: testId,
+            id: cacheKey || testId,
+            testId,
             name: payload.fileName || (isPdf ? 'question-paper.pdf' : 'test-paper.jpg'),
             type: mimeType,
             size: payload.fileSize || buffer.byteLength,
@@ -178,12 +194,14 @@ export async function getPaperFile(id) {
             savedAt: Date.now()
           };
 
-          // Cache in IndexedDB for subsequent instant offline access
-          try {
-            const cacheTx = db.transaction(STORE_NAME, 'readwrite');
-            cacheTx.objectStore(STORE_NAME).put(remoteRecord);
-          } catch (cacheErr) {
-            console.warn('Could not cache remote paper in IndexedDB:', cacheErr);
+          // Cache in user-scoped IndexedDB for subsequent instant offline access
+          if (cacheKey) {
+            try {
+              const cacheTx = db.transaction(STORE_NAME, 'readwrite');
+              cacheTx.objectStore(STORE_NAME).put(remoteRecord);
+            } catch (cacheErr) {
+              console.warn('Could not cache remote paper in IndexedDB:', cacheErr);
+            }
           }
 
           return remoteRecord;
@@ -201,26 +219,30 @@ export async function getPaperFile(id) {
 }
 
 /**
- * Delete a test paper file from IndexedDB and Neon DB
+ * Delete a test paper file from user-scoped IndexedDB and Neon DB
  */
 export async function deletePaperFile(id) {
   if (!id) return false;
   const testId = String(id);
+  const cacheKey = getPaperCacheKey(testId);
   try {
-    const db = await getDB();
-    await new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(testId);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
-    });
+    if (cacheKey) {
+      const db = await getDB();
+      await new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.delete(cacheKey);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+      });
+    }
 
     // Also delete from Neon DB backend
     try {
       await fetch(`${API_BASE}/papers/${encodeURIComponent(testId)}`, {
         method: 'DELETE',
-        credentials: 'include'
+        credentials: 'include',
+        cache: 'no-store'
       });
     } catch (netErr) {
       console.warn('Could not delete paper from server:', netErr);

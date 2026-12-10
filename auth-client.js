@@ -30,6 +30,7 @@ async function request(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     credentials: 'include',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
   });
   const payload = await response.json().catch(() => ({}));
@@ -65,7 +66,24 @@ function announceAuthentication(user) {
   window.dispatchEvent(new CustomEvent('studyflow:authenticated', { detail: { user } }));
 }
 
+function resetSidebarUserInfo() {
+  const sidebarName = document.querySelector('#sidebar-user-name');
+  const sidebarEmail = document.querySelector('#sidebar-user-email');
+  const sidebarAvatar = document.querySelector('#sidebar-profile .avatar');
+  if (sidebarName) sidebarName.textContent = 'My workspace';
+  if (sidebarEmail) sidebarEmail.textContent = 'Private workspace';
+  if (sidebarAvatar) sidebarAvatar.textContent = 'SF';
+}
+
 function showGate(message) {
+  try {
+    if (typeof window.resetStudyFlowClientState === 'function') {
+      window.resetStudyFlowClientState();
+    } else {
+      localStorage.removeItem('studyflow_user');
+    }
+  } catch {}
+  resetSidebarUserInfo();
   document.title = 'StudyFlow — Sign in';
   document.body.classList.remove('auth-pending');
   document.body.classList.add('auth-required');
@@ -109,13 +127,6 @@ async function bootstrap() {
     status.textContent = requestError.message;
   }
 }
-
-try {
-  const cachedUser = localStorage.getItem('studyflow_user');
-  if (cachedUser) {
-    updateSidebarUserInfo(JSON.parse(cachedUser));
-  }
-} catch {}
 
 setMode(mode);
 bootstrap();

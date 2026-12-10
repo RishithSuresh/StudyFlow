@@ -8,37 +8,26 @@ const API_BASE=window.STUDYFLOW_API_URL
 const todayISO=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 const uid=()=>Math.random().toString(36).slice(2,10);
 const starter=()=>({subjects:[],tasks:[],events:[],mistakes:[],mockTests:[],skills:[],notes:[],focus:{minutes:{},sessions:0}});
-let storageKey=KEY;
-try{
-  const cachedUserStr=localStorage.getItem('studyflow_user');
-  if(cachedUserStr){
-    const cu=JSON.parse(cachedUserStr);
-    if(cu&&cu.id)storageKey=`${KEY}:${cu.id}`;
-  }
-}catch{}
-
-let db;
-try{
-  const raw=localStorage.getItem(storageKey)||localStorage.getItem(KEY)||'{}';
-  db={...starter(),...JSON.parse(raw)};
-}catch{
-  db=starter();
-}
+let activeUserId=null;
+let storageKey=null;
+let workspaceLoaded=false;
+let db=starter();
 db.mockTests = db.mockTests || [];
 db.mistakes = db.mistakes || [];
 db.notes = db.notes || [];
 const save=()=>{
+  if(!activeUserId||!storageKey){
+    render();
+    return;
+  }
   workspaceDirty=true;
   try{
     localStorage.setItem(storageKey,JSON.stringify(db));
-    if(storageKey!==KEY){
-      localStorage.setItem(KEY,JSON.stringify(db));
-    }
   }catch(e){
     console.error('LocalStorage save error:',e);
   }
   render();
-  window.dispatchEvent(new CustomEvent('studyflow:data-updated',{detail:{db}}));
+  window.dispatchEvent(new CustomEvent('studyflow:data-updated',{detail:{db,userId:activeUserId}}));
   queueWorkspaceSync();
 };
 let workspaceSyncTimer=null;
@@ -47,12 +36,14 @@ let workspaceSyncPending=false;
 let workspaceDirty=false;
 let workspaceSyncErrorShown=false;
 function queueWorkspaceSync(){
+  if(!activeUserId)return;
   workspaceSyncPending=true;
   clearTimeout(workspaceSyncTimer);
   workspaceSyncTimer=setTimeout(syncWorkspace,300);
 }
 async function syncWorkspace(){
-  if(!workspaceSyncPending||workspaceSyncInFlight)return;
+  if(!activeUserId||!workspaceSyncPending||workspaceSyncInFlight)return;
+  const syncUserId=activeUserId;
   workspaceSyncPending=false;
   workspaceSyncInFlight=true;
   try{
@@ -69,6 +60,7 @@ async function syncWorkspace(){
     const response=await fetch(`${API_BASE}/workspace`,{
       method:'PUT',
       credentials:'include',
+      cache:'no-store',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({state:cleanDb})
     });
@@ -76,23 +68,57 @@ async function syncWorkspace(){
       const payload=await response.json().catch(()=>({}));
       throw new Error(payload.error||'Workspace sync failed.');
     }
-    workspaceDirty=false;
-    workspaceSyncErrorShown=false;
+    if(activeUserId===syncUserId){
+      workspaceDirty=false;
+      workspaceSyncErrorShown=false;
+    }
   }catch(error){
     console.error('Workspace sync error:',error);
-    workspaceSyncPending=true;
-    if(!workspaceSyncErrorShown&&typeof toast==='function'){
-      workspaceSyncErrorShown=true;
-      toast('Saved locally. Database sync failed; please check your connection.');
+    if(activeUserId===syncUserId){
+      workspaceSyncPending=true;
+      if(!workspaceSyncErrorShown&&typeof toast==='function'){
+        workspaceSyncErrorShown=true;
+        toast('Saved locally. Database sync failed; please check your connection.');
+      }
     }
   }finally{
     workspaceSyncInFlight=false;
-    if(workspaceSyncPending){
+    if(workspaceSyncPending&&activeUserId===syncUserId){
       clearTimeout(workspaceSyncTimer);
       workspaceSyncTimer=setTimeout(syncWorkspace,3000);
     }
   }
 }
+window.getStudyFlowUserId = () => activeUserId;
+window.getStudyFlowStorageKey = () => storageKey;
+window.resetStudyFlowClientState = () => {
+  clearTimeout(workspaceSyncTimer);
+  workspaceSyncTimer = null;
+  workspaceSyncInFlight = false;
+  workspaceSyncPending = false;
+  workspaceDirty = false;
+  workspaceSyncErrorShown = false;
+  workspaceLoaded = false;
+  activeUserId = null;
+  storageKey = null;
+  activeMockTestId = null;
+  selectedPaperFile = null;
+  if (typeof lastDeletedSticky !== 'undefined') lastDeletedSticky = null;
+  db = starter();
+  try {
+    localStorage.removeItem('studyflow_user');
+    localStorage.removeItem(KEY);
+    localStorage.removeItem('studyflow_notes_theme');
+    localStorage.removeItem('studyflow_notes_layout');
+    localStorage.removeItem('deeptick_settings_v1');
+    localStorage.removeItem('deeptick_tasks_v2');
+    localStorage.removeItem('deeptick_sessions_v1');
+    localStorage.removeItem('deeptick_timer_state_v1');
+    localStorage.removeItem('deeptick_streak_v1');
+  } catch {}
+  render();
+  window.dispatchEvent(new CustomEvent('studyflow:signed-out'));
+};
 window.getStudyFlowDb = () => db;
 window.getStudyFlowTasks = () => (db && db.tasks) ? db.tasks : [];
 window.addStudyFlowTask = (task) => { if(db){ db.tasks = db.tasks || []; db.tasks.push(task); save(); } };
@@ -125,7 +151,8 @@ function computeLocalStreak(targetDb) {
     }
   }
   try {
-    const rawSessions = localStorage.getItem('deeptick_sessions_v1');
+    const sessKey = activeUserId ? `deeptick_sessions_v1:${activeUserId}` : null;
+    const rawSessions = sessKey ? localStorage.getItem(sessKey) : null;
     if (rawSessions) {
       const sessList = JSON.parse(rawSessions);
       if (Array.isArray(sessList)) {
@@ -180,18 +207,22 @@ function updateStreakUI(explicitStreak) {
   }
 
   try {
-    const streakRecord = JSON.parse(localStorage.getItem('deeptick_streak_v1') || '{}');
-    streakRecord.currentStreak = streak;
-    streakRecord.lastActiveDate = todayISO();
-    localStorage.setItem('deeptick_streak_v1', JSON.stringify(streakRecord));
+    if (activeUserId) {
+      const streakKey = `deeptick_streak_v1:${activeUserId}`;
+      const streakRecord = JSON.parse(localStorage.getItem(streakKey) || '{}');
+      streakRecord.currentStreak = streak;
+      streakRecord.lastActiveDate = todayISO();
+      localStorage.setItem(streakKey, JSON.stringify(streakRecord));
+    }
   } catch {}
 
   window.dispatchEvent(new CustomEvent('studyflow:streak-updated', { detail: { streak } }));
 }
 
 async function refreshStreakFromServer() {
+  if (!activeUserId) return;
   try {
-    const res = await fetch(`${API_BASE}/statistics`, { credentials: 'include' });
+    const res = await fetch(`${API_BASE}/statistics`, { credentials: 'include', cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (typeof data.streak === 'number') {
@@ -233,32 +264,46 @@ let currentView='overview',taskFilter='all',currentTaskScope='daily',taskSearchQ
 let activeMockTestId=null,testTab='tests',testSearchQuery='',testMistakeFilter='all',selectedPaperFile=null;
 async function loadWorkspaceForUser(userId){
   if(!userId)return;
+  if(activeUserId&&activeUserId!==userId){
+    activeMockTestId=null;
+    selectedPaperFile=null;
+    if(typeof lastDeletedSticky!=='undefined')lastDeletedSticky=null;
+  }
+  clearTimeout(workspaceSyncTimer);
+  workspaceSyncTimer=null;
+  workspaceSyncPending=false;
+  workspaceSyncErrorShown=false;
+  activeUserId=userId;
   storageKey=`${KEY}:${userId}`;
+  workspaceLoaded=false;
+  boardTheme = localStorage.getItem(`studyflow_notes_theme:${userId}`) || 'cork';
+  boardLayout = localStorage.getItem(`studyflow_notes_layout:${userId}`) || 'scatter';
+  // Clean up any legacy unscoped keys so they can never bleed into user workspaces
+  try{
+    localStorage.removeItem(KEY);
+  }catch{}
   let localWorkspace;
   workspaceDirty=false;
   try{
     const userRaw=localStorage.getItem(storageKey);
-    const globalRaw=localStorage.getItem(KEY);
     const userObj=userRaw?JSON.parse(userRaw):null;
-    const globalObj=globalRaw?JSON.parse(globalRaw):null;
 
     localWorkspace={
       ...starter(),
-      ...(globalObj||{}),
       ...(userObj||{})
     };
-    localWorkspace.mockTests=userObj?.mockTests||globalObj?.mockTests||[];
-    localWorkspace.mistakes=userObj?.mistakes||globalObj?.mistakes||[];
+    localWorkspace.mockTests=userObj?.mockTests||[];
+    localWorkspace.mistakes=userObj?.mistakes||[];
   }catch(err){
     console.error('Error loading user workspace:',err);
-    localWorkspace=db||starter();
+    localWorkspace=starter();
   }
 
   db=localWorkspace;
   let loadedFromServer=false;
   let needsServerSync=false;
   try{
-    const response=await fetch(`${API_BASE}/workspace`,{credentials:'include'});
+    const response=await fetch(`${API_BASE}/workspace`,{credentials:'include',cache:'no-store'});
     if(!response.ok)throw new Error(`Workspace request failed with status ${response.status}.`);
     const payload=await response.json();
     const serverState=(payload.state&&typeof payload.state==='object'&&!Array.isArray(payload.state))?payload.state:{};
@@ -315,6 +360,7 @@ async function loadWorkspaceForUser(userId){
       }));
     }
 
+    if(activeUserId!==userId)return;
     if(!workspaceDirty&&serverState&&typeof serverState==='object'){
       const mergedState={...starter(),...serverState};
       // For mockTests and mistakes, serverState is authoritative (prevents resurrecting deleted tests/mistakes)
@@ -356,12 +402,13 @@ async function loadWorkspaceForUser(userId){
     console.error('Error loading server workspace:',err);
   }
 
+  if(activeUserId!==userId)return;
+  workspaceLoaded=true;
   if((!loadedFromServer||needsServerSync)&&localWorkspace){
     queueWorkspaceSync();
   }
   try{
     localStorage.setItem(storageKey,JSON.stringify(db));
-    localStorage.setItem(KEY,JSON.stringify(db));
   }catch(err){
     console.error('Error caching workspace:',err);
   }
@@ -370,7 +417,7 @@ async function loadWorkspaceForUser(userId){
   db.notes=db.notes||[];
   render();
   refreshStreakFromServer();
-  window.dispatchEvent(new CustomEvent('studyflow:data-updated',{detail:{db}}));
+  window.dispatchEvent(new CustomEvent('studyflow:data-updated',{detail:{db,userId}}));
 }
 window.addEventListener('studyflow:authenticated',event=>loadWorkspaceForUser(event.detail.user.id));
 function go(v){
@@ -407,7 +454,7 @@ function rolloverDailyTasks(){
       changed=true;
     }
   });
-  if(changed){
+  if(changed && storageKey){
     localStorage.setItem(storageKey,JSON.stringify(db));
   }
 }
@@ -2649,8 +2696,8 @@ let quickJotColor = 'yellow';
 let quickJotType = 'pointers';
 let stickyModalFormat = 'pointers';
 let stickyModalColor = 'yellow';
-let boardTheme = localStorage.getItem('studyflow_notes_theme') || 'cork';
-let boardLayout = localStorage.getItem('studyflow_notes_layout') || 'scatter';
+let boardTheme = 'cork';
+let boardLayout = 'scatter';
 let lastDeletedSticky = null;
 
 function fmtStickyDate(isoStr) {
@@ -2677,6 +2724,7 @@ function getStickyTilt(n) {
 }
 
 function seedDefaultNotesIfEmpty() {
+  if (!activeUserId || !workspaceLoaded) return;
   if (Array.isArray(db.notes) && db.notes.length > 0) return;
   db.notes = [
     {
@@ -3365,7 +3413,7 @@ function setupNotesEventListeners() {
     const themeBtn = e.target.closest('[data-board-theme]');
     if (themeBtn) {
       boardTheme = themeBtn.dataset.boardTheme;
-      localStorage.setItem('studyflow_notes_theme', boardTheme);
+      if (activeUserId) localStorage.setItem(`studyflow_notes_theme:${activeUserId}`, boardTheme);
       renderNotes();
       return;
     }
@@ -3374,7 +3422,7 @@ function setupNotesEventListeners() {
     const layoutBtn = e.target.closest('[data-board-layout]');
     if (layoutBtn) {
       boardLayout = layoutBtn.dataset.boardLayout;
-      localStorage.setItem('studyflow_notes_layout', boardLayout);
+      if (activeUserId) localStorage.setItem(`studyflow_notes_layout:${activeUserId}`, boardLayout);
       renderNotes();
       return;
     }

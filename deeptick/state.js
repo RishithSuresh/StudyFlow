@@ -44,13 +44,69 @@ const DEFAULT_TASKS = [];
 class StateStore {
   constructor() {
     this.events = {};
-    this.settings = this.load(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+    this.userId = null;
+    this.resetInMemory();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('studyflow:activity-logged', (e) => {
+        const d = e.detail?.date || getLocalDateStr();
+        this.recordActiveStudyDate(d);
+      });
+      window.addEventListener('studyflow:focus-recorded', (e) => {
+        const d = e.detail?.date || getLocalDateStr();
+        this.recordActiveStudyDate(d);
+      });
+    }
+  }
+
+  getScopedKey(key) {
+    if (!this.userId) return null;
+    return `${key}:${this.userId}`;
+  }
+
+  resetInMemory() {
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.tasks = [];
+    this.sessions = [];
+    this.streak = {
+      currentStreak: 0,
+      lastActiveDate: null,
+      activeDates: []
+    };
+    this.timerState = {
+      mode: 'pomodoro',
+      status: 'idle', // 'idle' | 'running' | 'paused'
+      targetSeconds: this.settings.pomodoroDuration * 60,
+      remainingSeconds: this.settings.pomodoroDuration * 60,
+      startTimestamp: null,
+      endTimestamp: null,
+      pauseTimestamp: null,
+      tempAdjustmentSeconds: 0,
+      cycleCount: 1,
+      activeTaskId: null
+    };
+  }
+
+  setUser(userId) {
+    if (!userId) {
+      this.userId = null;
+      this.resetInMemory();
+      this.emit('settings:updated', this.settings);
+      this.emit('tasks:updated', this.tasks);
+      this.emit('sessions:updated', this.sessions);
+      this.emit('timer:updated', this.timerState);
+      this.emit('streak:updated', this.streak);
+      return;
+    }
+
+    this.userId = userId;
+    this.settings = { ...DEFAULT_SETTINGS, ...this.load(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS) };
     const storedTasks = this.load(STORAGE_KEYS.TASKS, DEFAULT_TASKS);
     this.tasks = (Array.isArray(storedTasks) ? storedTasks : []).filter(t => !t.id?.startsWith('task-sample-'));
     this.sessions = this.load(STORAGE_KEYS.SESSIONS, []);
     this.timerState = this.load(STORAGE_KEYS.TIMER_STATE, null);
 
-    // Initialize streak from stored activeDates and historical activity
+    // Initialize streak from this user's stored activeDates and historical activity
     const storedStreak = this.load(STORAGE_KEYS.STREAK, null);
     const activeDates = new Set(storedStreak?.activeDates || []);
 
@@ -61,7 +117,10 @@ class StateStore {
     }
 
     try {
-      const sfDb = (typeof window !== 'undefined' && typeof window.getStudyFlowDb === 'function')
+      const sfUserId = (typeof window !== 'undefined' && typeof window.getStudyFlowUserId === 'function')
+        ? window.getStudyFlowUserId()
+        : null;
+      const sfDb = (typeof window !== 'undefined' && typeof window.getStudyFlowDb === 'function' && sfUserId === userId)
         ? window.getStudyFlowDb()
         : null;
       if (sfDb) {
@@ -97,22 +156,10 @@ class StateStore {
     };
     this.save(STORAGE_KEYS.STREAK, this.streak);
 
-    if (typeof window !== 'undefined') {
-      window.addEventListener('studyflow:activity-logged', (e) => {
-        const d = e.detail?.date || getLocalDateStr();
-        this.recordActiveStudyDate(d);
-      });
-      window.addEventListener('studyflow:focus-recorded', (e) => {
-        const d = e.detail?.date || getLocalDateStr();
-        this.recordActiveStudyDate(d);
-      });
-    }
-
-    // Initialize timer state if not present
     if (!this.timerState) {
       this.timerState = {
         mode: 'pomodoro',
-        status: 'idle', // 'idle' | 'running' | 'paused'
+        status: 'idle',
         targetSeconds: this.settings.pomodoroDuration * 60,
         remainingSeconds: this.settings.pomodoroDuration * 60,
         startTimestamp: null,
@@ -123,11 +170,19 @@ class StateStore {
         activeTaskId: this.tasks.length > 0 ? this.tasks[0].id : null
       };
     }
+
+    this.emit('settings:updated', this.settings);
+    this.emit('tasks:updated', this.tasks);
+    this.emit('sessions:updated', this.sessions);
+    this.emit('timer:updated', this.timerState);
+    this.emit('streak:updated', this.streak);
   }
 
   load(key, fallback) {
     try {
-      const data = localStorage.getItem(key);
+      const scoped = this.getScopedKey(key);
+      if (!scoped) return fallback;
+      const data = localStorage.getItem(scoped);
       return data ? JSON.parse(data) : fallback;
     } catch (e) {
       console.warn(`Failed to load ${key} from storage:`, e);
@@ -137,7 +192,9 @@ class StateStore {
 
   save(key, value) {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      const scoped = this.getScopedKey(key);
+      if (!scoped) return;
+      localStorage.setItem(scoped, JSON.stringify(value));
     } catch (e) {
       console.warn(`Failed to save ${key} to storage:`, e);
     }

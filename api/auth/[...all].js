@@ -4,6 +4,9 @@ import { auth } from '../../server/auth.js';
 const handler = toNodeHandler(auth);
 
 export default function authHandler(req, res) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Vary', 'Cookie, Authorization');
   if (req.url && !req.url.startsWith('/api/auth')) {
     const rawMatch = req.query?.match || req.query?.all || '';
     const matchStr = Array.isArray(rawMatch) ? rawMatch.join('/') : String(rawMatch);

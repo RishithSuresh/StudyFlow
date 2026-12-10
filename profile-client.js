@@ -22,7 +22,7 @@ const refreshBtn = document.querySelector('#profile-refresh-btn');
 const signOutBtn = document.querySelector('#profile-sign-out');
 
 async function getJson(path) {
-  const response = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  const response = await fetch(`${API_BASE}${path}`, { credentials: 'include', cache: 'no-store' });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
@@ -55,46 +55,32 @@ function toIsoDate(d) {
 }
 
 function getLocalDb(userId) {
-  if (typeof window.getStudyFlowDb === 'function') {
+  if (!userId) {
+    return {
+      subjects: [],
+      tasks: [],
+      events: [],
+      mistakes: [],
+      mockTests: [],
+      skills: [],
+      focus: { minutes: {}, sessions: 0 }
+    };
+  }
+
+  if (typeof window.getStudyFlowDb === 'function' && window.getStudyFlowUserId?.() === userId) {
     try {
       const live = window.getStudyFlowDb();
       if (live && typeof live === 'object') return live;
     } catch {}
   }
 
-  const candidateKeys = userId ? [`studyflow-v1:${userId}`, 'studyflow-v1'] : [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k && (k === 'studyflow-v1' || k.startsWith('studyflow-v1:'))) {
-      if (!candidateKeys.includes(k)) candidateKeys.push(k);
+  try {
+    const raw = localStorage.getItem(`studyflow-v1:${userId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
     }
-  }
-  if (!candidateKeys.includes('studyflow-v1')) candidateKeys.push('studyflow-v1');
-
-  for (const key of candidateKeys) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          if ((parsed.tasks && parsed.tasks.length) || (parsed.subjects && parsed.subjects.length) || (parsed.mockTests && parsed.mockTests.length) || (parsed.skills && parsed.skills.length) || (parsed.mistakes && parsed.mistakes.length)) {
-            return parsed;
-          }
-        }
-      }
-    } catch {}
-  }
-
-  // Fallback to first non-empty parse
-  for (const key of candidateKeys) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch {}
-  }
+  } catch {}
 
   return {
     subjects: [],
@@ -107,9 +93,10 @@ function getLocalDb(userId) {
   };
 }
 
-function getPomodoroSessions() {
+function getPomodoroSessions(userId) {
+  if (!userId) return [];
   try {
-    const raw = localStorage.getItem('deeptick_sessions_v1');
+    const raw = localStorage.getItem(`deeptick_sessions_v1:${userId}`);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
@@ -727,26 +714,25 @@ function renderRecommendations({
 }
 
 async function loadProfile() {
-  let user = { name: 'Student Scholar', email: 'Active Workspace (Local Storage)' };
+  let user = null;
   let serverStats = null;
 
   try {
     const account = await getJson('/me');
-    if (account && account.user) {
+    if (account && account.user && account.user.id) {
       user = account.user;
       try { localStorage.setItem('studyflow_user', JSON.stringify(user)); } catch {}
     }
   } catch {
-    try {
-      const stored = localStorage.getItem('studyflow_user');
-      if (stored) user = JSON.parse(stored);
-    } catch {}
+    return;
   }
+
+  if (!user || !user.id) return;
 
   try {
     serverStats = await getJson('/statistics');
   } catch {
-    // Graceful fallback: purely computed from local db
+    // Graceful fallback: purely computed from user's own local db
   }
 
   if (profileName) profileName.textContent = user.name || 'Student Scholar';
@@ -758,7 +744,7 @@ async function loadProfile() {
   if (sidebarAvatar) sidebarAvatar.textContent = initials(user.name);
 
   const localDb = getLocalDb(user.id);
-  const pomodoroSessions = getPomodoroSessions();
+  const pomodoroSessions = getPomodoroSessions(user.id);
 
   const taskStats = computeTaskMetrics(localDb.tasks, serverStats?.tasks);
   const focusData = computeWeeklyFocus(localDb, pomodoroSessions);
@@ -768,7 +754,7 @@ async function loadProfile() {
   let streak = (typeof serverStats?.streak === 'number') ? serverStats.streak : null;
   if (streak === null || streak === undefined) {
     try {
-      const streakData = JSON.parse(localStorage.getItem('deeptick_streak_v1') || '{}');
+      const streakData = JSON.parse(localStorage.getItem(`deeptick_streak_v1:${user.id}`) || '{}');
       streak = (typeof streakData.currentStreak === 'number') ? streakData.currentStreak : (streakData.streak || 0);
     } catch {
       streak = 0;
@@ -844,9 +830,13 @@ if (signOutBtn) {
       const response = await fetch(`${API_BASE}/auth/sign-out`, {
         method: 'POST',
         credentials: 'include',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' }
       });
       if (!response.ok) throw new Error('Sign out failed.');
+      if (typeof window.resetStudyFlowClientState === 'function') {
+        window.resetStudyFlowClientState();
+      }
       window.location.reload();
     } catch (error) {
       signOutBtn.disabled = false;
